@@ -1,0 +1,10 @@
+build/
+*.o
+*.so
+*.a
+serve_bench_cpu*
+serve_layer_bench
+__pycache__/
+.pytest_cache/
+*.pyc
+results/*.tmp

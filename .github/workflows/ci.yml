@@ -1,0 +1,36 @@
+name: CI (CPU Dual AVX2/Scalar + Shift-Left)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpu-and-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pytest
+        run: python3 -m pip install --quiet pytest
+      - name: Build and run AVX2 + scalar C99 micro-benchmark
+        run: |
+          set -e
+          gcc -std=c99 -O3 -mavx2 -mfma -DNDEBUG -Wall -Wextra -Werror src/serve_bench_cpu.c -lm -o /tmp/serve_bench_cpu_avx2
+          gcc -std=c99 -O3 -DXSB_SCALAR_ONLY -DNDEBUG -Wall -Wextra -Werror src/serve_bench_cpu.c -lm -o /tmp/serve_bench_cpu_scalar
+          /tmp/serve_bench_cpu_avx2 --json --reps 2 > /tmp/avx2.json
+          /tmp/serve_bench_cpu_scalar --json --reps 2 > /tmp/scalar.json
+          python3 scripts/go_nogo_eval.py /tmp/avx2.json --baseline-bpw 2.9
+          python3 scripts/go_nogo_eval.py /tmp/avx2.json --baseline-bpw 1.55
+      - name: Run pytest suite
+        run: python3 -m pytest -v tests/test_serve_bench.py
+      - name: Check shell script syntax
+        run: bash -n scripts/run_gb10_dryrun.sh

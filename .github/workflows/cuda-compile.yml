@@ -1,0 +1,39 @@
+name: CUDA Compile (Multi-Arch + PTX)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'cuda/**'
+      - '.github/workflows/cuda-compile.yml'
+  pull_request:
+    paths:
+      - 'cuda/**'
+      - '.github/workflows/cuda-compile.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nvcc-multiarch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile serve_layer_bench.cu with nvcc (sm_75 / sm_80 / sm_90 / PTX compute_90)
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w nvidia/cuda:12.4.0-devel-ubuntu22.04 bash -c "
+            set -e
+            nvcc --version
+            nvcc -O3 -std=c++17 \
+              -gencode arch=compute_75,code=sm_75 \
+              -gencode arch=compute_80,code=sm_80 \
+              -gencode arch=compute_90,code=sm_90 \
+              -gencode arch=compute_90,code=compute_90 \
+              --ptxas-options=-v \
+              -Xcompiler -Wall,-Wextra \
+              cuda/serve_layer_bench.cu -o /tmp/serve_layer_bench
+            ls -lh /tmp/serve_layer_bench
+          "

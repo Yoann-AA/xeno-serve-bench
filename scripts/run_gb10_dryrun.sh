@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+MAX_VRAM_MIB="${MAX_VRAM_MIB:-256}"
+HEADROOM_MIB="${HEADROOM_MIB:-128}"
+BASELINE_BPW="${BASELINE_BPW:-2.9}"
+REPS="${REPS:-10}"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+OUT_JSON="${1:-results/gb10_dryrun_${STAMP}.json}"
+mkdir -p "$(dirname "$OUT_JSON")"
+
+echo "=== xeno-serve-bench GB10 Dry-Run (<=${MAX_VRAM_MIB} MiB VRAM guard) ==="
+echo "Host: $(uname -m) | $(uname -sr)"
+if command -v nvidia-smi >/dev/null 2>&1; then
+    nvidia-smi --query-gpu=name,compute_cap,memory.used,memory.free,memory.total,utilization.gpu --format=csv,noheader
+    CC="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -n1 | tr -d '. ')"
+else
+    echo "ERROR: nvidia-smi not found (run this script on DGX Spark GB10 or a CUDA host)" >&2
+    exit 1
+fi
+
+BIN="/tmp/serve_layer_bench"
+if nvcc -O3 -std=c++17 -arch=native -Xcompiler -Wall,-Wextra cuda/serve_layer_bench.cu -o "$BIN" 2>/dev/null; then
+    echo "Compiled with -arch=native"
+elif [ -n "$CC" ] && nvcc -O3 -std=c++17 -arch="sm_${CC}" -Xcompiler -Wall,-Wextra cuda/serve_layer_bench.cu -o "$BIN" 2>/dev/null; then
+    echo "Compiled with -arch=sm_${CC}"
+else
+    echo "Fallback: PTX compute_90 forward-compatible build"
+    nvcc -O3 -std=c++17 -gencode arch=compute_90,code=compute_90 -Xcompiler -Wall,-Wextra cuda/serve_layer_bench.cu -o "$BIN"
+fi
+
+"$BIN" --json \
+    --max-vram-mib "$MAX_VRAM_MIB" \
+    --headroom-mib "$HEADROOM_MIB" \
+    --baseline-bpw "$BASELINE_BPW" \
+    --reps "$REPS" > "$OUT_JSON"
+
+echo "Saved JSON receipt: $OUT_JSON"
+python3 scripts/go_nogo_eval.py "$OUT_JSON" --baseline-bpw "$BASELINE_BPW"
